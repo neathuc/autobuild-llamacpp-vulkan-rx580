@@ -1,0 +1,27 @@
+# Modelos GGUF / pesos (NUNCA versionar)
+models/*
+!models/.gitkeep
+*.gguf
+*.ggml
+*.bin
+*.safetensors
+*.pt
+*.pth
+*.onnx
+
+# Código-fonte e build do llama.cpp (gerenciados pelo autobuild-vulkan.sh)
+llama.cpp/
+build/
+
+# Sysroot rootless local do Fedora (gerado automaticamente via --sysroot)
+.sysroot/
+*.rpm
+
+# Logs, caches e arquivos temporários
+*.log
+__pycache__/
+*.py[cod]
+.venv/
+.cache/
+.DS_Store
+*~
