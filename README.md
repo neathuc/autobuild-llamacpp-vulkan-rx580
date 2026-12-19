@@ -1,19 +1,26 @@
-# Autobuild `llama.cpp` Vulkan — AMD RX 580 (Polaris)
+# Autobuild `llama.cpp` com Vulkan (Model-Agnostic)
 
-Setup completo, reproduzível e pronto para uso agêntico (`128k` de contexto, *tool calling*, modo *thinking* alternável e WebUI/API OpenAI) para compilar e rodar o **`llama.cpp` via Vulkan (RADV)** em **AMD Radeon RX 580 8 GB (Polaris 10)** combinada com **64 GB DDR4-3200** e **Ryzen 5 3500X** no **Fedora Workstation (GNOME/Wayland)**.
+Setup automatizado, **agnóstico de modelo** (*model-agnostic*) e pronto para uso agêntico (`contexto longo`, *tool calling*, modo *thinking* alternável e WebUI/API compatível com OpenAI) para compilar e executar qualquer modelo **GGUF** no **`llama.cpp` via backend Vulkan**.
 
-> **Por que Vulkan?** A família **AMD Polaris (RX 400/500)** não tem suporte oficial no ROCm moderno. O backend **ggml-vulkan** sobre o driver open-source **Mesa RADV** entrega aceleração total na RX 580 sem drivers proprietários e com excelente estabilidade no Linux.
+> **Por que Vulkan?** O backend **ggml-vulkan** funciona de forma portátil em GPUs compatíveis com Vulkan (AMD via **Mesa RADV**, Intel ou NVIDIA), sem exigir CUDA ou ROCm — sendo ideal inclusive para GPUs mais antigas que não possuem suporte oficial ao ROCm moderno.
 
 ---
 
-## Hardware & Ambiente Alvo
+## Requisitos Mínimos e Recomendados (VRAM e RAM)
 
-| Componente | Especificação | Papel no Setup |
-| :--- | :--- | :--- |
-| **GPU** | Sapphire AMD Radeon RX 580 **8 GB** (Polaris 10) | Backend `Vulkan0` (Mesa RADV). Roda modelos 9B 100% em VRAM ou camadas densas + KV cache de MoEs 35B |
-| **RAM** | **64 GB DDR4-3200** CL16 | Armazena experts MoE, tabela PLE/Engram (~11,5 GB) e cache de prompt (`8–16 GiB`) sem swap |
-| **CPU** | AMD Ryzen 5 3500X (6C / 6T, Zen 2) | Compilado com `-DGGML_NATIVE=ON` + `LLAMAFILE` + `CPU_REPACK` + `OpenMP` |
-| **SO** | Fedora Workstation (GNOME / Wayland) | Suporta build via `dnf` nativo **ou** build 100% **rootless** com `.sysroot` local |
+Os requisitos variam conforme o tamanho, a quantização e a janela de contexto do modelo GGUF escolhido:
+
+| Cenário de Uso | VRAM Mínima | RAM Mínima | Observações |
+| :--- | :---: | :---: | :--- |
+| **Modelos densos leves (3B–9B em Q4/IQ4)** | **6–8 GB** | **16 GB** | Roda **100% na GPU**, inclusive com contexto longo (64k–128k) em arquiteturas com KV eficiente |
+| **Modelos densos médios (12B–14B em Q4)** | **8–12 GB** | **16–32 GB** | Com 8 GB de VRAM, parte das camadas faz *offload* automático para a RAM via `--fit on` |
+| **Modelos MoE grandes (ex.: 30B–35B ativos ~3B em Q4/IQ4)** | **8 GB** | **32–64 GB** | Camadas densas + KV cache ficam na VRAM; experts MoE e tabelas auxiliares ficam em RAM (64 GB recomendados para manter tudo residente sem *swap* e com *prompt cache* amplo) |
+| **Somente CPU (fallback sem GPU)** | — | **16–64 GB** | Possível, mas recomenda-se GPU com suporte a Vulkan para velocidade interativa |
+
+### Pré-requisitos de Software
+- **Linux (`x86_64`)** com driver Vulkan funcional (ex.: `mesa-vulkan-drivers` / `vulkan-loader`)
+- `git`, `gcc`, `g++` (e `ninja-build` opcional, recomendado)
+- Dependências de build Vulkan/CMake/OpenSSL instaladas no sistema **ou** geração automática de `.sysroot` rootless no Fedora (`--sysroot`)
 
 ---
 
@@ -27,27 +34,38 @@ Setup completo, reproduzível e pronto para uso agêntico (`128k` de contexto, *
 
 - [ ] **2. Rodar o Autobuild Vulkan**
   ```bash
-  # Recomendado: detecta tudo automaticamente (usa pacotes do sistema ou monta .sysroot rootless no Fedora)
+  # Detecta automaticamente dependências do sistema ou monta .sysroot rootless no Fedora
   ./autobuild-vulkan.sh
   ```
-  > Prefere instalar as dependências globalmente no Fedora antes?
+  > Prefere instalar as dependências globalmente antes?
   > ```bash
+  > # Fedora
   > sudo dnf install gcc gcc-c++ cmake ninja-build vulkan-headers vulkan-loader-devel glslc spirv-headers-devel openssl-devel libcurl-devel vulkan-tools
+  > ./autobuild-vulkan.sh --system
+  >
+  > # Ubuntu / Debian
+  > sudo apt install build-essential cmake ninja-build libvulkan-dev glslc spirv-headers libssl-dev libcurl4-openssl-dev vulkan-tools
   > ./autobuild-vulkan.sh --system
   > ```
 
-- [ ] **3. Validar a RX 580 e subir o servidor**
+- [ ] **3. Validar a GPU Vulkan e subir qualquer modelo GGUF**
   ```bash
-  # Confirma se a RX 580 aparece como Vulkan0
+  # Confirma se a GPU aparece como Vulkan0
   ./llama.cpp/build/bin/llama-server --list-devices
 
-  # Sobe o perfil rápido (100% na RX 580 com 128k de contexto)
+  # Opção A: rodar qualquer arquivo .gguf local
+  ./start-agentic.sh qwen35-9b --model ./models/seu-modelo.gguf
+
+  # Opção B: rodar direto do Hugging Face (-hf)
+  ./llama.cpp/build/bin/llama-server -dev Vulkan0 -hf org/seu-modelo-GGUF:Q4_K_M --fit on -fa on --jinja
+
+  # Opção C: usar um dos perfis de exemplo incluídos (ex.: Qwen3.5-9B ou Qwen4-35B-A3B)
   ./start-agentic.sh qwen35-9b
   ```
   - **WebUI:** `http://127.0.0.1:8080/`
   - **API OpenAI:** `http://127.0.0.1:8080/v1`
 
-> **Modelos não ficam no Git:** se o `.gguf` ainda não estiver em `models/`, o `start-agentic.sh` baixa automaticamente do Hugging Face usando `-hf` (via OpenSSL embutido no build).
+> **Modelos não ficam no Git:** a pasta `models/` é ignorada pelo `.gitignore`. Se o `.gguf` local não existir, os perfis fazem *fallback* automático para download via Hugging Face (`-hf`) usando OpenSSL embutido no build.
 
 ---
 
@@ -55,26 +73,21 @@ Setup completo, reproduzível e pronto para uso agêntico (`128k` de contexto, *
 
 | Arquivo | Função |
 | :--- | :--- |
-| `autobuild-vulkan.sh` | **Script principal de autobuild**: clona/atualiza `llama.cpp`, resolve dependências (sistema ou `.sysroot` rootless) e compila com flags otimizadas para RX 580 + Zen 2 |
+| `autobuild-vulkan.sh` | **Script principal de autobuild**: clona/atualiza `llama.cpp`, resolve dependências (sistema ou `.sysroot` rootless) e compila com Vulkan + otimizações nativas de CPU |
 | `rebuild-vulkan.sh` | Wrapper de compatibilidade que chama `autobuild-vulkan.sh` para rebuild rápido |
-| `start-agentic.sh` | **Launcher unificado** por perfil (`qwen35-9b`, `qwen4-iq4xs`, `qwen4-35b`) com flags práticas (`--think`, `--no-think`, `--ctx`, `--kv`, `--model`, `--port`) |
-| `start-qwen4-agentic.sh` | Launcher legado dedicado ao `qwen4-agentic.env` (suporta modo `fit` e `moe_cache`) |
-| `qwen35-9b-agentic.env` | Perfil **Qwen3.5-9B (`IQ4_XS`)**: 100% na RX 580, 128k contexto, KV `q8_0/q4_0` |
-| `qwen4-iq4xs-agentic.env` | Perfil **Qwen4-35B-A3B (`UD-IQ4_XS`)**: híbrido RX 580 + 64 GB RAM, 128k contexto, MTP ligado, ajustes seguros Polaris |
-| `qwen4-agentic.env` | Perfil **Qwen4-35B-A3B (`UD-Q4_K_XL`)**: 64k contexto, suporta `OFFLOAD_MODE=fit` ou `moe_cache` |
-| `agentic-models-preset.ini` | Preset multi-modelo para usar o `llama-server` em modo router (`--models-preset`) com 128k |
-| `qwen4-models-preset.ini` | Preset multi-modelo focado em Qwen4 64k |
-| `benchmark-candidates.sh` | Roda `llama-fit-params` + `llama-bench` (prefill curto/longo e contexto até `d=32768`) + leitura de VRAM/RAM |
-| `eval-agentic.py` | Bateria funcional com 5 testes reais via API `/v1/chat/completions` (Thinking OFF/ON, Tool Calling JSON Schema, Estudos PT-BR, Needle-in-a-Haystack) |
-| `run-eval-with-server.sh` | Sobe o `llama-server` temporariamente numa porta dedicada (`8089`), mede VRAM/RAM após carga, executa `eval-agentic.py` e encerra o servidor no final |
-| `models/` | Pasta local ignorada pelo Git (`.gitignore`) para armazenar `.gguf` offline |
-| `docs/decisoes-tecnicas.md` | Documentação aprofundada de **tudo que foi feito** e o racional técnico de cada parâmetro |
+| `start-agentic.sh` | **Launcher unificado** por perfil `.env`, com suporte a sobrescrever qualquer modelo (`--model`), contexto (`--ctx`), quantização de KV (`--kv`), porta (`--port`) e modo *thinking* (`--think`/`--no-think`) |
+| `start-qwen4-agentic.sh` | Launcher legado de exemplo voltado ao perfil `qwen4-agentic.env` (suporta `fit` e `moe_cache`) |
+| `*.env` (`qwen35-9b`, `qwen4-iq4xs`, `qwen4-agentic`) | **Perfis de exemplo prontos** demonstrando configurações para modelos densos (~9B em 8 GB VRAM) e MoEs híbridos (~35B em 8 GB VRAM + 32–64 GB RAM) |
+| `agentic-models-preset.ini` / `qwen4-models-preset.ini` | **Presets de exemplo** para usar o `llama-server` em modo router multi-modelo (`--models-preset`) |
+| `benchmark-candidates.sh` | Roda `llama-fit-params` + `llama-bench` em qualquer `.gguf` (prefill curto/longo e contexto até `d=32768`) + leitura de VRAM/RAM |
+| `eval-agentic.py` | Bateria funcional agnóstica de modelo com 5 testes via API `/v1/chat/completions` (Thinking OFF/ON, Tool Calling JSON Schema, síntese didática, Needle-in-a-Haystack) |
+| `run-eval-with-server.sh` | Sobe o `llama-server` numa porta isolada (`8089`), mede VRAM/RAM após carga, roda `eval-agentic.py` e encerra o servidor |
+| `models/` | Pasta local ignorada pelo Git para armazenar quaisquer arquivos `.gguf` offline |
+| `docs/decisoes-tecnicas.md` | Documentação técnica das flags de build, tuning de VRAM/RAM, KV cache, offload híbrido e estabilidade Vulkan |
 
 ---
 
 ## Como Usar o Autobuild (`autobuild-vulkan.sh`)
-
-### Opções disponíveis
 
 ```bash
 ./autobuild-vulkan.sh [opções]
@@ -89,79 +102,91 @@ Setup completo, reproduzível e pronto para uso agêntico (`128k` de contexto, *
 | `--clean` | Remove `llama.cpp/build` antes de reconfigurar do zero |
 | `--sysroot` | Força uso/criação do `.sysroot/` rootless no Fedora via `dnf download` + `rpm2cpio` (sem `sudo`) |
 | `--system` | Exige headers/bibliotecas instalados globalmente no sistema |
-| `-j, --jobs <N>` | Define número de threads paralelas na compilação (padrão: até `6`) |
+| `-j, --jobs <N>` | Define número de threads paralelas na compilação |
 
-### Exemplos práticos de build
+### Exemplos de build
 
 ```bash
 # 1. Build inicial padrão (tag validada b13019)
 ./autobuild-vulkan.sh
 
-# 2. Build rootless explícito no Fedora (sem instalar -devel no sistema)
+# 2. Build rootless explícito no Fedora (sem instalar pacotes -devel no sistema)
 ./autobuild-vulkan.sh --sysroot
 
 # 3. Atualizar llama.cpp para o master mais recente com build limpo
 ./autobuild-vulkan.sh --latest --update --clean
 
-# 4. Rebuild incremental rápido após algum ajuste local
+# 4. Rebuild incremental rápido
 ./rebuild-vulkan.sh
 ```
 
 ### Flags CMake aplicadas pelo Autobuild
 
-- `-DCMAKE_BUILD_TYPE=Release` — otimizações máximas de release
+- `-DCMAKE_BUILD_TYPE=Release` — otimizações de release
 - `-DGGML_VULKAN=ON` — habilita backend Vulkan (`libggml-vulkan.so`) com compilação de shaders via `glslc`
-- `-DGGML_NATIVE=ON` — ativa instruções nativas da CPU (`AVX2`, `FMA`, microarquitetura Zen 2)
-- `-DGGML_LTO=ON` — *Link-Time Optimization* entre módulos
-- `-DGGML_LLAMAFILE=ON` — kernels otimizados em CPU (crucial para experts MoE fora da VRAM)
-- `-DGGML_CPU_REPACK=ON` — reempacotamento de pesos em RAM para extrair mais banda DDR4
-- `-DGGML_OPENMP=ON` — paralelismo multi-core eficiente
-- `-DLLAMA_OPENSSL=ON` — permite baixar modelos direto do Hugging Face com `-hf`
-- `-DGGML_CCACHE=OFF` e `-DLLAMA_BUILD_TESTS=OFF` — build direto e rápido sem overhead desnecessário
+- `-DGGML_NATIVE=ON` — otimiza para as instruções nativas da CPU da máquina onde está compilando
+- `-DGGML_LTO=ON` — *Link-Time Optimization*
+- `-DGGML_LLAMAFILE=ON` — kernels otimizados em CPU (úteis quando há *offload* parcial ou MoE em RAM)
+- `-DGGML_CPU_REPACK=ON` — reempacotamento de pesos em RAM para melhor uso de banda de memória
+- `-DGGML_OPENMP=ON` — paralelismo multi-core
+- `-DLLAMA_OPENSSL=ON` — suporte HTTPS nativo para baixar modelos direto do Hugging Face (`-hf`)
+- `-DGGML_CCACHE=OFF` e `-DLLAMA_BUILD_TESTS=OFF` — compilação direta e mais rápida
 
 ---
 
-## Perfis e Uso do Servidor (`start-agentic.sh`)
+## Como Usar com Qualquer Modelo (Model-Agnostic)
 
-### Comparativo dos Perfis
+Você não fica preso a nenhum modelo específico. Há **3 formas simples** de rodar o modelo GGUF que preferir:
 
-| Perfil | Modelo | Quantização | Onde Roda | Contexto | Melhor Para |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **`qwen35-9b`** *(Recomendado p/ agilidade)* | Qwen3.5-9B | `IQ4_XS` (~5 GiB) | **100% RX 580 8 GB** | `131072` (128k) | Uso diário rápido, automações, tool calling, estudos e código ágil |
-| **`qwen4-iq4xs`** *(Recomendado p/ raciocínio pesado)* | Qwen4-35B-A3B | `UD-IQ4_XS` (~30 GiB) | **Híbrido:** RX 580 + 64 GB RAM | `131072` (128k) | Tarefas complexas, arquitetura, debug profundo, MTP ligado, ajustes seguros Polaris |
-| **`qwen4-35b`** | Qwen4-35B-A3B | `UD-Q4_K_XL` | **Híbrido:** RX 580 + 64 GB RAM | `65536` (64k) | Máxima precisão do Qwen4-35B com suporte a `fit` ou `moe_cache` |
-
-### Comandos do dia a dia
+### 1. Passando um `.gguf` local direto pela CLI
+Use qualquer perfil como base (ex.: `qwen35-9b` para modelo denso 100% GPU, ou `qwen4-iq4xs` para modelo MoE híbrido) e sobrescreva o arquivo com `--model`:
 
 ```bash
-# Modo padrão (thinking ligado — ideal para código e estudos)
-./start-agentic.sh qwen35-9b
+# Modelo denso local (ex.: Llama, Mistral, Gemma, Qwen, DeepSeek, etc.)
+./start-agentic.sh qwen35-9b --model ./models/meu-modelo-8b-Q4_K_M.gguf --ctx 65536 --kv q8_0
 
-# Modo sem thinking (respostas imediatas — ideal para automações e classificação)
-./start-agentic.sh qwen35-9b --no-think
-
-# Qwen4-35B-A3B híbrido com 128k e ajustes estáveis para Polaris + GNOME
-./start-agentic.sh qwen4-iq4xs
-
-# Reduzir contexto para 64k e usar KV q8_0/q8_0
-./start-agentic.sh qwen35-9b --ctx 65536 --kv q8_0
-
-# Subir em outra porta ou com um GGUF específico
-./start-agentic.sh qwen35-9b --port 8081 --model ./models/outro-modelo.gguf
-
-# Passar flags extras diretamente ao llama-server (após --)
-./start-agentic.sh qwen35-9b -- --metrics --slots
+# Desligando thinking / reasoning por padrão (para modelos sem reasoning ou automações rápidas)
+./start-agentic.sh qwen35-9b --model ./models/meu-modelo.gguf --no-think
 ```
 
-### Modo Multi-Modelo (Router com `--models-preset`)
+### 2. Criando seu próprio perfil `.env` ou editando `agentic-models-preset.ini`
+Copie um arquivo `.env` existente e ajuste apenas o modelo e o orçamento de memória:
 
-Para alternar entre modelos sob demanda pela mesma API/WebUI sem reiniciar manualmente:
+```bash
+MODEL_PATH="${SCRIPT_DIR}/models/seu-modelo.gguf"
+HF_REPO="org/seu-modelo-GGUF:Q4_K_M"
+CTX_SIZE="65536"
+CACHE_TYPE_K="q8_0"
+CACHE_TYPE_V="q8_0"
+FIT_TARGET_MIB="512"   # Folga de VRAM reservada para o sistema/compositor
+THREADS="4"            # Ajuste para (núcleos físicos - 1) da sua CPU
+```
+
+Para alternar entre vários modelos sob demanda pela mesma API/WebUI, adicione seções `[org/repo:quant]` em `agentic-models-preset.ini` e rode em modo router:
 
 ```bash
 GGML_VK_VISIBLE_DEVICES=0 OMP_WAIT_POLICY=PASSIVE \
 ./llama.cpp/build/bin/llama-server \
   --host 127.0.0.1 --port 8080 \
   --models-preset ./agentic-models-preset.ini
+```
+
+### 3. Perfis de exemplo incluídos (Referência)
+
+Os perfis abaixo já vêm configurados como **exemplos práticos** de dois cenários distintos:
+
+| Perfil (Exemplo) | Modelo de Exemplo | Alocação | Requisitos Típicos | Uso de Referência |
+| :--- | :--- | :--- | :--- | :--- |
+| **`qwen35-9b`** | Qwen3.5-9B (`IQ4_XS`) | 100% GPU (`128k`) | 8 GB VRAM / 16 GB RAM | Modelo denso/híbrido rápido em 100% VRAM |
+| **`qwen4-iq4xs`** | Qwen4-35B-A3B (`UD-IQ4_XS`) | Híbrido GPU + RAM (`128k`) | 8 GB VRAM / 48–64 GB RAM | Modelo MoE grande com MTP e folga extra de VRAM (`FIT_TARGET_MIB=1024`) |
+| **`qwen4-35b`** | Qwen4-35B-A3B (`UD-Q4_K_XL`) | Híbrido GPU + RAM (`64k`) | 8 GB VRAM / 48–64 GB RAM | Exemplo alternativo suportando `OFFLOAD_MODE=fit` ou `moe_cache` |
+
+```bash
+# Exemplos de comandos com os perfis de referência
+./start-agentic.sh qwen35-9b
+./start-agentic.sh qwen35-9b --no-think
+./start-agentic.sh qwen4-iq4xs --ctx 65536 --kv q8_0
+./start-agentic.sh qwen35-9b --port 8081 -- --metrics --slots
 ```
 
 ### Testando a API OpenAI via `curl`
@@ -179,78 +204,71 @@ curl -s http://127.0.0.1:8080/v1/chat/completions \
   }' | python3 -m json.tool
 ```
 
-> Você pode ligar ou desligar o raciocínio **por requisição** usando `"chat_template_kwargs": {"enable_thinking": true|false}` sem precisar reiniciar o servidor.
+> Em modelos com suporte a *thinking/reasoning*, é possível alternar por requisição via `"chat_template_kwargs": {"enable_thinking": true|false}` sem reiniciar o servidor.
 
 ---
 
-## Como Baixar os Modelos (Sem Versionar no Git)
+## Como Baixar Modelos (Sem Versionar no Git)
 
-Os arquivos `.gguf` ocupam dezenas de gigabytes e são bloqueados pelo `.gitignore`. Há duas formas de obtê-los:
-
-1. **Automática (recomendada):** rode `./start-agentic.sh qwen35-9b` ou `./start-agentic.sh qwen4-iq4xs`. Se o arquivo local em `models/` não existir, o script faz fallback automático para `-hf <repo>` e o `llama-server` baixa e gerencia o cache sozinho.
+1. **Automático via `-hf` (recomendado):** basta apontar `HF_REPO` (ou passar `-hf org/repo:quant` ao `llama-server`) e o próprio `llama.cpp` baixa e gerencia o cache local.
 2. **Manual em `models/` (para uso 100% offline):**
    ```bash
-   # Exemplo usando huggingface-cli / hf:
-   hf download unsloth/Qwen3.5-9B-GGUF Qwen3.5-9B-IQ4_XS.gguf \
-     --local-dir ./models
+   # Exemplo genérico com huggingface-cli / hf:
+   hf download <org>/<repositorio-GGUF> <arquivo.gguf> --local-dir ./models
 
-   hf download unsloth/Qwen4-35B-A3B-GGUF \
-     --include "UD-IQ4_XS/*" \
-     --local-dir ./models
+   # Exemplo usando os modelos de referência do repositório:
+   hf download unsloth/Qwen3.5-9B-GGUF Qwen3.5-9B-IQ4_XS.gguf --local-dir ./models
+   hf download unsloth/Qwen4-35B-A3B-GGUF --include "UD-IQ4_XS/*" --local-dir ./models
    ```
-   Caminhos esperados pelos perfis `.env`:
-   - `models/Qwen3.5-9B-IQ4_XS.gguf`
-   - `models/Qwen4-35B-A3B-UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf`
 
 ---
 
 ## Benchmarks e Bateria de Avaliação Agêntica
 
+Os scripts de benchmark e avaliação funcionam com **qualquer modelo GGUF**:
+
 ### 1. Benchmark de alocação e throughput (`benchmark-candidates.sh`)
 
-Mede alocação de camadas (`llama-fit-params`), velocidade de prefill (`pp512`, `pp4096`), geração (`tg128`) e degradação em contexto longo (`d=8192`, `d=32768`):
-
 ```bash
-# Modelo denso (100% RX 580)
-./benchmark-candidates.sh ./models/Qwen3.5-9B-IQ4_XS.gguf q4_0 131072 256 dense
+# Uso: ./benchmark-candidates.sh <modelo.gguf> [kv: q4_0|q8_0] [ctx] [fit_target_mib] [dense|moe]
+./benchmark-candidates.sh ./models/seu-modelo.gguf q8_0 65536 512 dense
 
-# Modelo MoE híbrido (RX 580 + 64 GB RAM)
+# Exemplo com modelo MoE híbrido em 128k:
 ./benchmark-candidates.sh ./models/Qwen4-35B-A3B-UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf q8_0 131072 1024 moe
 ```
 
 ### 2. Bateria funcional agêntica (`run-eval-with-server.sh` + `eval-agentic.py`)
 
-Testa 5 cenários reais:
-1. **Thinking OFF** — classificação rápida retornando JSON estrito em PT-BR
-2. **Thinking ON** — debug e correção de bug sutil em Python
-3. **Tool Calling** — chamada estruturada de função com JSON Schema (`enum`, `array`, `required`)
-4. **Assistente de Estudos** — síntese didática em PT-BR
-5. **Needle-in-a-Haystack** — recuperação exata de informação escondida no meio de um documento longo
+Testa 5 cenários contra `/v1/chat/completions`:
+1. **Thinking OFF** — classificação rápida em JSON estrito
+2. **Thinking ON** — análise e correção de bug em Python
+3. **Tool Calling** — chamada de função seguindo JSON Schema (`enum`, `array`, `required`)
+4. **Síntese didática** — resposta estruturada em tópicos
+5. **Needle-in-a-Haystack** — recuperação exata de informação em contexto longo
 
 ```bash
-# Sobe o servidor na porta 8089, mede VRAM/RAM, roda os 5 testes e encerra o servidor
-./run-eval-with-server.sh qwen35-9b 100000
-
-# Rodar apenas o teste de Needle-in-a-Haystack (~30k tokens)
-ONLY_NEEDLE=1 ./run-eval-with-server.sh qwen4-iq4xs 120000
-
-# Ou apontar eval-agentic.py para um servidor já em execução
+# Apontar para qualquer servidor já rodando (qualquer modelo):
 python3 ./eval-agentic.py --url http://127.0.0.1:8080 --haystack-chars 120000
+
+# Ou usar o wrapper automatizado com um perfil + modelo customizado:
+./run-eval-with-server.sh qwen35-9b 100000 --model ./models/seu-modelo.gguf
 ```
 
 ---
 
-## Troubleshooting (RX 580 / Polaris / Wayland)
+## Troubleshooting (Vulkan / VRAM / Estabilidade)
 
-- **Desktop travando ou reset de GPU em prefill longo:**
-  - Aumente `FIT_TARGET_MIB` para `1024` (deixa ~1 GiB livre na RX 580 para GNOME/Wayland e navegador).
-  - Mantenha `BATCH_SIZE=1024`, `UBATCH_SIZE=256` e `THREADS=5` (reserva 1 núcleo do Ryzen 5 3500X para o SO).
-  - Evite rodar jogos/aceleração pesada no navegador enquanto carrega 128k na VRAM.
-- **Monitorar VRAM da RX 580 em tempo real:**
+- **Interface travando ou reset de GPU em prefill longo:**
+  - Aumente `FIT_TARGET_MIB` para `1024` (mantém ~1 GiB de VRAM livre para o compositor gráfico/desktop).
+  - Reduza `BATCH_SIZE` para `1024` e `UBATCH_SIZE` para `256` (diminui picos de *compute* por *dispatch* Vulkan).
+  - Ajuste `THREADS` para `N - 1` (onde `N` é o número de núcleos físicos da sua CPU) para manter o sistema responsivo.
+- **Múltiplas GPUs ou dispositivo virtual (`llvmpipe`):**
+  - Rode `./llama.cpp/build/bin/llama-server --list-devices` e ajuste `GGML_VK_VISIBLE_DEVICES` para o índice da sua GPU dedicada.
+- **Monitorar VRAM em tempo real (GPUs AMD/DRM no Linux):**
   ```bash
   watch -n 1 'awk "{printf \"VRAM usada: %.0f MiB\n\", \$1/1048576}" /sys/class/drm/card*/device/mem_info_vram_used'
   ```
-- **Checar se o binário está usando apenas bibliotecas do sistema em runtime:**
+- **Verificar bibliotecas de runtime do binário compilado:**
   ```bash
   ldd ./llama.cpp/build/bin/llama-server | grep -E "vulkan|ssl|ggml"
   ```
@@ -260,4 +278,4 @@ python3 ./eval-agentic.py --url http://127.0.0.1:8080 --haystack-chars 120000
 
 ## Documentação Aprofundada
 
-Veja [docs/decisoes-tecnicas.md](docs/decisoes-tecnicas.md) para o registro completo de tudo o que foi feito na engenharia deste setup, incluindo o racional do `.sysroot` rootless, estratégia de KV cache, Engram PLE, MTP e tuning de estabilidade para AMD Polaris.
+Consulte [docs/decisoes-tecnicas.md](docs/decisoes-tecnicas.md) para detalhes sobre a compilação Vulkan, estratégia `.sysroot` rootless, dimensionamento de VRAM/RAM, quantização de KV cache e tuning para modelos densos e MoE.
